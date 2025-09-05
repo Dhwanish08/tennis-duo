@@ -98,6 +98,7 @@ const TennisDuo = () => {
   const [isRecording, setIsRecording] = useState(false);
   const [recordedBlob, setRecordedBlob] = useState<Blob | null>(null);
   const [recordingUrl, setRecordingUrl] = useState<string | null>(null);
+  const [useBackCamera, setUseBackCamera] = useState(true);
   
   const roomDocRef = useMemo(() => doc(db, 'rooms', 'dhwanish-raj'), []);
 
@@ -356,7 +357,17 @@ const TennisDuo = () => {
   // Recording controls
   const startRecording = async () => {
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
+      const constraints = {
+        video: {
+          facingMode: useBackCamera ? 'environment' : 'user',
+          width: { ideal: 1280 },
+          height: { ideal: 720 }
+        },
+        audio: true
+      };
+      
+      const stream = await navigator.mediaDevices.getUserMedia(constraints);
+      
       const recorder = new MediaRecorder(stream, { mimeType: 'video/webm;codecs=vp9,opus' });
       const chunks: BlobPart[] = [];
       recorder.ondataavailable = (e) => { if (e.data?.size) chunks.push(e.data); };
@@ -611,24 +622,41 @@ const TennisDuo = () => {
         )}
         
         {/* Recording Controls */}
-        <div className="flex items-center gap-2">
-          {!isRecording ? (
-            <Button onClick={startRecording} className="flex-1 h-12">Start Recording</Button>
-          ) : (
-            <Button onClick={stopRecording} variant="destructive" className="flex-1 h-12">Stop Recording</Button>
-          )}
-          {recordingUrl && (
-            <Button onClick={discardRecording} variant="secondary" className="h-12">Discard</Button>
-          )}
-          {recordedBlob && (
-            <a
-              download={`tennis-duo-${Date.now()}.webm`}
-              href={recordingUrl ?? '#'}
-              className="inline-flex items-center justify-center h-12 px-4 rounded-md bg-primary text-primary-foreground hover:opacity-90"
+        <div className="space-y-2">
+          <div className="flex items-center gap-2">
+            {!isRecording ? (
+              <Button onClick={startRecording} className="flex-1 h-12">Start Recording</Button>
+            ) : (
+              <Button onClick={stopRecording} variant="destructive" className="flex-1 h-12">Stop Recording</Button>
+            )}
+            {recordingUrl && (
+              <Button onClick={discardRecording} variant="secondary" className="h-12">Discard</Button>
+            )}
+            {recordedBlob && (
+              <a
+                download={`tennis-duo-${Date.now()}.webm`}
+                href={recordingUrl ?? '#'}
+                className="inline-flex items-center justify-center h-12 px-4 rounded-md bg-primary text-primary-foreground hover:opacity-90"
+              >
+                Save Video
+              </a>
+            )}
+          </div>
+          
+          {/* Camera Switch */}
+          <div className="flex items-center justify-center gap-2">
+            <Button
+              onClick={() => setUseBackCamera(!useBackCamera)}
+              variant="outline"
+              size="sm"
+              className="text-xs"
             >
-              Save Video
-            </a>
-          )}
+              📷 {useBackCamera ? 'Back Camera' : 'Front Camera'}
+            </Button>
+            <span className="text-xs text-muted-foreground">
+              {useBackCamera ? 'Recording away from you' : 'Recording toward you'}
+            </span>
+          </div>
         </div>
 
         {recordingUrl && (
