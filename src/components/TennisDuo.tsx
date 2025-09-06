@@ -19,6 +19,7 @@ import {
   setDoc,
   updateDoc,
   increment,
+  getDoc,
 } from 'firebase/firestore';
 
 interface SetResult {
@@ -30,23 +31,33 @@ interface SetResult {
   notes?: string;
 }
 
+interface CurrentGameState {
+  p1Points: number;
+  p2Points: number;
+  isDeuce: boolean;
+  advantage: 'p1' | 'p2' | null;
+  isTiebreak: boolean;
+  tiebreakP1: number;
+  tiebreakP2: number;
+  servingPlayer: 'p1' | 'p2';
+}
+
+interface CurrentSetState {
+  p1Games: number;
+  p2Games: number;
+  currentGame: CurrentGameState;
+  setComplete: boolean;
+  winner: 'p1' | 'p2' | null;
+  setId: string;
+  startedAt: Date;
+}
+
 interface SessionState {
-  currentSet: {
-    p1Points: number;
-    p2Points: number;
-    p1Games: number;
-    p2Games: number;
-    isDeuce: boolean;
-    advantage: 'p1' | 'p2' | null;
-    isTiebreak: boolean;
-    tiebreakP1: number;
-    tiebreakP2: number;
-    servingPlayer: 'p1' | 'p2';
-    setComplete: boolean;
-    winner: 'p1' | 'p2' | null;
-  };
+  currentSet: CurrentSetState;
   completedSets: SetResult[];
   sessionNotes: string;
+  sessionId: string;
+  isActive: boolean;
 }
 
 interface MatchItem {
@@ -74,21 +85,27 @@ const TennisDuo = () => {
   
   const [sessionState, setSessionState] = useState<SessionState>({
     currentSet: {
-      p1Points: 0,
-      p2Points: 0,
       p1Games: 0,
       p2Games: 0,
-      isDeuce: false,
-      advantage: null,
-      isTiebreak: false,
-      tiebreakP1: 0,
-      tiebreakP2: 0,
-      servingPlayer: 'p1',
+      currentGame: {
+        p1Points: 0,
+        p2Points: 0,
+        isDeuce: false,
+        advantage: null,
+        isTiebreak: false,
+        tiebreakP1: 0,
+        tiebreakP2: 0,
+        servingPlayer: 'p1',
+      },
       setComplete: false,
       winner: null,
+      setId: '',
+      startedAt: new Date(),
     },
     completedSets: [],
     sessionNotes: '',
+    sessionId: '',
+    isActive: false,
   });
   
   const [matches, setMatches] = useState<MatchItem[]>([]);
@@ -112,75 +129,89 @@ const TennisDuo = () => {
   };
 
   const getScoreDisplay = () => {
-    if (sessionState.currentSet.isTiebreak) {
-      return `${sessionState.currentSet.tiebreakP1}-${sessionState.currentSet.tiebreakP2}`;
+    const game = sessionState.currentSet.currentGame;
+    
+    if (game.isTiebreak) {
+      return `${game.tiebreakP1}-${game.tiebreakP2}`;
     }
     
-    if (sessionState.currentSet.isDeuce) {
+    if (game.isDeuce) {
       return 'Deuce';
     }
     
-    if (sessionState.currentSet.advantage) {
-      return `Advantage ${sessionState.currentSet.advantage === 'p1' ? players[0]?.name : players[1]?.name}`;
+    if (game.advantage) {
+      return `Advantage ${game.advantage === 'p1' ? players[0]?.name : players[1]?.name}`;
     }
     
-    return `${getPointDisplay(sessionState.currentSet.p1Points)}-${getPointDisplay(sessionState.currentSet.p2Points)}`;
+    return `${getPointDisplay(game.p1Points)}-${getPointDisplay(game.p2Points)}`;
   };
 
   const addPoint = async (playerId: 'p1' | 'p2') => {
     if (sessionState.currentSet.setComplete) return;
 
+    // Optimistic UI update
     setSessionState(prev => {
       const newState = { ...prev };
       const currentSet = { ...newState.currentSet };
+      const currentGame = { ...currentSet.currentGame };
       
-      if (currentSet.isTiebreak) {
+      if (currentGame.isTiebreak) {
         // Tiebreak scoring
         if (playerId === 'p1') {
-          currentSet.tiebreakP1++;
+          currentGame.tiebreakP1++;
         } else {
-          currentSet.tiebreakP2++;
+          currentGame.tiebreakP2++;
         }
         
         // Check tiebreak win (first to 7, win by 2)
-        if (currentSet.tiebreakP1 >= 7 && currentSet.tiebreakP1 - currentSet.tiebreakP2 >= 2) {
+        if (currentGame.tiebreakP1 >= 7 && currentGame.tiebreakP1 - currentGame.tiebreakP2 >= 2) {
           currentSet.p1Games++;
-          currentSet.isTiebreak = false;
-          currentSet.tiebreakP1 = 0;
-          currentSet.tiebreakP2 = 0;
-        } else if (currentSet.tiebreakP2 >= 7 && currentSet.tiebreakP2 - currentSet.tiebreakP1 >= 2) {
+          currentGame.isTiebreak = false;
+          currentGame.tiebreakP1 = 0;
+          currentGame.tiebreakP2 = 0;
+          currentGame.p1Points = 0;
+          currentGame.p2Points = 0;
+          currentGame.isDeuce = false;
+          currentGame.advantage = null;
+          currentGame.servingPlayer = currentGame.servingPlayer === 'p1' ? 'p2' : 'p1';
+        } else if (currentGame.tiebreakP2 >= 7 && currentGame.tiebreakP2 - currentGame.tiebreakP1 >= 2) {
           currentSet.p2Games++;
-          currentSet.isTiebreak = false;
-          currentSet.tiebreakP1 = 0;
-          currentSet.tiebreakP2 = 0;
+          currentGame.isTiebreak = false;
+          currentGame.tiebreakP1 = 0;
+          currentGame.tiebreakP2 = 0;
+          currentGame.p1Points = 0;
+          currentGame.p2Points = 0;
+          currentGame.isDeuce = false;
+          currentGame.advantage = null;
+          currentGame.servingPlayer = currentGame.servingPlayer === 'p1' ? 'p2' : 'p1';
         }
       } else {
         // Regular game scoring
         if (playerId === 'p1') {
-          currentSet.p1Points++;
+          currentGame.p1Points++;
         } else {
-          currentSet.p2Points++;
+          currentGame.p2Points++;
         }
         
         // Check for deuce
-        if (currentSet.p1Points >= 3 && currentSet.p2Points >= 3 && currentSet.p1Points === currentSet.p2Points) {
-          currentSet.isDeuce = true;
-          currentSet.advantage = null;
-        } else if (currentSet.isDeuce) {
+        if (currentGame.p1Points >= 3 && currentGame.p2Points >= 3 && currentGame.p1Points === currentGame.p2Points) {
+          currentGame.isDeuce = true;
+          currentGame.advantage = null;
+        } else if (currentGame.isDeuce) {
           // Handle advantage
-          if (currentSet.p1Points > currentSet.p2Points) {
-            currentSet.advantage = 'p1';
-          } else if (currentSet.p2Points > currentSet.p1Points) {
-            currentSet.advantage = 'p2';
+          if (currentGame.p1Points > currentGame.p2Points) {
+            currentGame.advantage = 'p1';
+          } else if (currentGame.p2Points > currentGame.p1Points) {
+            currentGame.advantage = 'p2';
           } else {
-            currentSet.isDeuce = true;
-            currentSet.advantage = null;
+            currentGame.isDeuce = true;
+            currentGame.advantage = null;
           }
         }
         
         // Check game win
-        const p1WinsGame = currentSet.p1Points >= 4 && currentSet.p1Points - currentSet.p2Points >= 2;
-        const p2WinsGame = currentSet.p2Points >= 4 && currentSet.p2Points - currentSet.p1Points >= 2;
+        const p1WinsGame = currentGame.p1Points >= 4 && currentGame.p1Points - currentGame.p2Points >= 2;
+        const p2WinsGame = currentGame.p2Points >= 4 && currentGame.p2Points - currentGame.p1Points >= 2;
         
         if (p1WinsGame || p2WinsGame) {
           if (p1WinsGame) {
@@ -190,14 +221,23 @@ const TennisDuo = () => {
           }
           
           // Reset points for next game
-          currentSet.p1Points = 0;
-          currentSet.p2Points = 0;
-          currentSet.isDeuce = false;
-          currentSet.advantage = null;
+          currentGame.p1Points = 0;
+          currentGame.p2Points = 0;
+          currentGame.isDeuce = false;
+          currentGame.advantage = null;
           
           // Switch serving player
-          currentSet.servingPlayer = currentSet.servingPlayer === 'p1' ? 'p2' : 'p1';
+          currentGame.servingPlayer = currentGame.servingPlayer === 'p1' ? 'p2' : 'p1';
         }
+      }
+      
+      // Check for tiebreak at 6-6
+      if (currentSet.p1Games === 6 && currentSet.p2Games === 6 && !currentGame.isTiebreak) {
+        currentGame.isTiebreak = true;
+        currentGame.p1Points = 0;
+        currentGame.p2Points = 0;
+        currentGame.isDeuce = false;
+        currentGame.advantage = null;
       }
       
       // Check set win
@@ -210,7 +250,7 @@ const TennisDuo = () => {
         
         // Add completed set to history
         const setResult: SetResult = {
-          id: `set-${Date.now()}`,
+          id: currentSet.setId,
           p1Games: currentSet.p1Games,
           p2Games: currentSet.p2Games,
           winner: currentSet.winner,
@@ -230,14 +270,32 @@ const TennisDuo = () => {
         }));
       }
       
-      // Check for tiebreak at 6-6
-      if (currentSet.p1Games === 6 && currentSet.p2Games === 6 && !currentSet.isTiebreak) {
-        currentSet.isTiebreak = true;
-      }
-      
+      currentSet.currentGame = currentGame;
       newState.currentSet = currentSet;
       return newState;
     });
+
+    // Save state to Firestore
+    try {
+      const currentSessionRef = doc(collection(roomDocRef, 'currentSession'));
+      await setDoc(currentSessionRef, {
+        sessionState: {
+          ...sessionState,
+          currentSet: {
+            ...sessionState.currentSet,
+            currentGame: {
+              ...sessionState.currentSet.currentGame,
+              // Update with new point
+              p1Points: playerId === 'p1' ? sessionState.currentSet.currentGame.p1Points + 1 : sessionState.currentSet.currentGame.p1Points,
+              p2Points: playerId === 'p2' ? sessionState.currentSet.currentGame.p2Points + 1 : sessionState.currentSet.currentGame.p2Points,
+            }
+          }
+        },
+        lastUpdated: serverTimestamp(),
+      });
+    } catch (error) {
+      console.error('Failed to save state:', error);
+    }
 
     // Trigger pulse animation
     setPulsingPlayer(playerId === 'p1' ? players[0]?.name : players[1]?.name);
@@ -245,23 +303,30 @@ const TennisDuo = () => {
   };
 
   const startNewSet = () => {
+    const newSetId = `set-${Date.now()}`;
     setSessionState(prev => ({
       ...prev,
       currentSet: {
-        p1Points: 0,
-        p2Points: 0,
         p1Games: 0,
         p2Games: 0,
-        isDeuce: false,
-        advantage: null,
-        isTiebreak: false,
-        tiebreakP1: 0,
-        tiebreakP2: 0,
-        servingPlayer: prev.currentSet.servingPlayer === 'p1' ? 'p2' : 'p1', // Alternate serving
+        currentGame: {
+          p1Points: 0,
+          p2Points: 0,
+          isDeuce: false,
+          advantage: null,
+          isTiebreak: false,
+          tiebreakP1: 0,
+          tiebreakP2: 0,
+          servingPlayer: prev.currentSet.currentGame.servingPlayer === 'p1' ? 'p2' : 'p1', // Alternate serving
+        },
         setComplete: false,
         winner: null,
+        setId: newSetId,
+        startedAt: new Date(),
       },
       sessionNotes: '',
+      sessionId: prev.sessionId || `session-${Date.now()}`,
+      isActive: true,
     }));
     toast({ title: 'New Set Started', description: 'Ready to play!' });
   };
@@ -400,6 +465,29 @@ const TennisDuo = () => {
     setRecordingUrl(null);
   };
 
+  // Load current session state from Firestore
+  const loadCurrentSession = async () => {
+    try {
+      const currentSessionRef = doc(collection(roomDocRef, 'currentSession'), 'active');
+      const snap = await getDoc(currentSessionRef);
+      
+      if (snap.exists()) {
+        const data = snap.data();
+        const savedState = data.sessionState as SessionState;
+        
+        // Convert Firestore timestamps back to Date objects
+        if (savedState.currentSet.startedAt && typeof savedState.currentSet.startedAt === 'object') {
+          savedState.currentSet.startedAt = savedState.currentSet.startedAt.toDate();
+        }
+        
+        setSessionState(savedState);
+        toast({ title: 'Session Resumed', description: 'Continuing from where you left off!' });
+      }
+    } catch (error) {
+      console.error('Failed to load session:', error);
+    }
+  };
+
   // Sign in anonymously and subscribe to Firestore updates
   useEffect(() => {
     signInAnonymously(auth).catch(() => {});
@@ -443,6 +531,9 @@ const TennisDuo = () => {
       setMatches(items);
     });
 
+    // Load current session state
+    loadCurrentSession();
+
     return () => {
       unsubRoom();
       unsubMatches();
@@ -479,7 +570,7 @@ const TennisDuo = () => {
             
             {/* Serving Indicator */}
             <div className="text-sm text-muted-foreground">
-              Serving: {sessionState.currentSet.servingPlayer === 'p1' ? players[0]?.name : players[1]?.name}
+              Serving: {sessionState.currentSet.currentGame.servingPlayer === 'p1' ? players[0]?.name : players[1]?.name}
             </div>
           </div>
         </CardContent>
@@ -606,6 +697,20 @@ const TennisDuo = () => {
             </Button>
           )}
         </div>
+
+        {/* Resume Session Button */}
+        {!sessionState.isActive && (
+          <div className="flex gap-2">
+            <Button
+              onClick={loadCurrentSession}
+              variant="outline"
+              className="flex-1 h-12"
+            >
+              <RotateCcw className="w-4 h-4 mr-2" />
+              Resume Session
+            </Button>
+          </div>
+        )}
 
         {/* Session Management */}
         {sessionState.completedSets.length > 0 && (
